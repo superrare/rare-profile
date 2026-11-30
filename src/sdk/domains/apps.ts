@@ -18,16 +18,26 @@ export interface AppSourceDownload {
   rebuilt: boolean;
 }
 
+const AppSourceHeadersSchema = z.object({
+  fileName: z.string().nullable().transform((disposition) => {
+    const named = /filename="([^"]+)"/.exec(disposition ?? "")?.[1];
+    return named !== undefined && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(named) ? named : null;
+  }),
+  version: z.string().nullable().transform((raw) => {
+    const version = Number(raw);
+    return raw !== null && Number.isSafeInteger(version) && version > 0 ? version : null;
+  }),
+  rebuilt: z.string().nullable().transform((source) => source === "rebuilt"),
+});
+
 /** Pure: read the download metadata Studio sends with an app source ZIP (no I/O). */
 export function parseAppSourceHeaders(productId: string, headers: Headers): Omit<AppSourceDownload, "bytes"> {
-  const disposition = headers.get("content-disposition") ?? "";
-  const named = /filename="([^"]+)"/.exec(disposition)?.[1];
-  const version = Number(headers.get("x-studio-deployment-version"));
-  return {
-    fileName: named !== undefined && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(named) ? named : `app-${productId}.zip`,
-    version: Number.isSafeInteger(version) && version > 0 ? version : null,
-    rebuilt: headers.get("x-studio-source") === "rebuilt",
-  };
+  const parsed = AppSourceHeadersSchema.parse({
+    fileName: headers.get("content-disposition"),
+    version: headers.get("x-studio-deployment-version"),
+    rebuilt: headers.get("x-studio-source"),
+  });
+  return { ...parsed, fileName: parsed.fileName ?? `app-${productId}.zip` };
 }
 
 export interface PublishScoringInput {

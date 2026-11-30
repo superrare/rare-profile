@@ -95,7 +95,7 @@ export function formatCollaborators(result: AppCollaboratorsResult): string {
     .map((collaborator) => collaborator.username
       ? `@${collaborator.username}${collaborator.displayName ? ` (${collaborator.displayName})` : ""}`
       : "(former user)")
-    .join("\n");
+    .join(", ");
 }
 
 async function collaboratorCommand(

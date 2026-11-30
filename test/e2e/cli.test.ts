@@ -6,6 +6,7 @@ import { strToU8, zipSync } from "fflate";
 import { runCli, withTempHome, parseJsonStdout } from "../helpers/cli.js";
 import { startMockServer } from "../helpers/mock-server.js";
 import { dataCommands } from "../../src/cli/commands/index.js";
+import { z } from "zod";
 
 async function seedConfig(home: string, baseUrl: string): Promise<void> {
   const dir = join(home, ".rare-profile");
@@ -489,14 +490,13 @@ test("app download --json saves the ZIP and exits 2 instead of overwriting it", 
       const out = join(home, "current.zip");
       const first = await runCli(["app", "download", "app-1", "--out", out, "--json"], { home });
       assert.equal(first.code, 0, first.stderr);
-      const saved = parseJsonStdout<{ ok: boolean; command: string; data: { path: string; bytes: number } }>(first);
-      assert.equal(saved.ok, true);
+      const saved = z.object({ ok: z.literal(true), data: z.object({ path: z.string(), bytes: z.number() }) }).parse(parseJsonStdout(first));
       assert.equal(saved.data.path, out);
       assert.equal(saved.data.bytes, JSON.stringify({ zip: "bytes" }).length);
 
       const second = await runCli(["app", "download", "app-1", "--out", out, "--json"], { home });
       assert.equal(second.code, 2);
-      assert.equal(parseJsonStdout<{ ok: boolean }>(second).ok, false);
+      z.object({ ok: z.literal(false) }).parse(parseJsonStdout(second));
     });
   } finally {
     await server.close();

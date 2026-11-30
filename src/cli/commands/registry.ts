@@ -38,9 +38,9 @@ export function writeFileBytes(path: string, bytes: Uint8Array, force: boolean):
   try {
     writeFileSync(path, bytes, { flag: force ? "w" : "wx" });
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") {
+    if (e instanceof Error && "code" in e && e.code === "EEXIST") {
       throw new UsageError(`${path} already exists; pass --force to overwrite it`);
     }
-    throw new UsageError(`Cannot write file ${path}: ${(e as Error).message}`);
+    throw new UsageError(`Cannot write file ${path}: ${e instanceof Error ? e.message : String(e)}`);
   }
 }

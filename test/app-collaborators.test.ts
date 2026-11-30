@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { createTransport } from "../src/sdk/transport.js";
 import { ProfileApiError } from "../src/sdk/errors.js";
 import { makeAppsDomain, parseAppSourceHeaders } from "../src/sdk/domains/apps.js";
+import { createProfileClient, type ProfileClient } from "../src/sdk/index.js";
 import { appCommand, formatCollaborators } from "../src/cli/commands/app.js";
 import { UsageError } from "../src/cli/commands/registry.js";
 
@@ -18,18 +19,18 @@ const listing = {
 function studio(responses: Array<() => Response>) {
   const calls: Array<{ url: string; method: string; body: unknown; authorization: string | null }> = [];
   let index = 0;
-  const fetchImpl = (async (url: string, init: RequestInit) => {
-    const headers = new Headers(init.headers);
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const headers = new Headers(init?.headers);
     calls.push({
-      url,
-      method: init.method ?? "GET",
-      body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      url: input instanceof Request ? input.url : String(input),
+      method: init?.method ?? "GET",
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       authorization: headers.get("authorization"),
     });
     const respond = responses[Math.min(index, responses.length - 1)]!;
     index++;
     return respond();
-  }) as unknown as typeof fetch;
+  };
   let token = "jwt-1";
   const transport = createTransport({ baseUrl: "https://studio.test", fetchImpl, getToken: () => token, refresh: async () => (token = "jwt-2") });
   return { apps: makeAppsDomain(transport), calls };
@@ -90,29 +91,25 @@ test("formatCollaborators lists usernames or says there are none", () => {
   assert.equal(formatCollaborators({ role: "owner", collaborators: [
     { username: "alice", displayName: "Alice", addedAt: "x" },
     { username: null, displayName: null, addedAt: "y" },
-  ] }), "@alice (Alice)\n(former user)");
+  ] }), "@alice (Alice), (former user)");
 });
 
-function fakeClient() {
-  const calls: Array<{ name: string; input: unknown }> = [];
-  const client = {
-    apps: {
-      download: async (input: unknown) => {
-        calls.push({ name: "download", input });
-        return { bytes: zip, fileName: "team-game-v4.zip", version: 4, rebuilt: false };
-      },
-      collaborators: {
-        list: async (input: unknown) => { calls.push({ name: "list", input }); return listing; },
-        add: async (input: unknown) => { calls.push({ name: "add", input }); return listing; },
-        remove: async (input: unknown) => { calls.push({ name: "remove", input }); return listing; },
-      },
-    },
+function studioClient(sourceHeaders: Record<string, string> = { "x-studio-source": "original", "x-studio-deployment-version": "4" }) {
+  const requests: Array<{ method: string; path: string; body: unknown }> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+    const method = init?.method ?? "GET";
+    if (path === "/auth/cli/exchange") return Response.json({ sessionToken: "jwt-1" });
+    requests.push({ method, path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+    if (path === "/api/apps/app-1/source") return zipResponse(sourceHeaders)();
+    if (path === "/api/apps/app-1/collaborators") return Response.json(listing);
+    return Response.json({ error: "Not found" }, { status: 404 });
   };
-  return { client, calls };
+  return { client: createProfileClient({ baseUrl: "https://studio.test", token: "slk_test", fetchImpl }), requests };
 }
 
-const ctx = (client: unknown, positionals: string[], flags: Record<string, string | boolean> = {}) => ({
-  client: client as Parameters<typeof appCommand>[0]["client"],
+const ctx = (client: ProfileClient, positionals: string[], flags: Record<string, string | boolean> = {}) => ({
+  client,
   args: { positionals, flags },
   json: true,
   baseUrl: "https://studio.test",
@@ -122,11 +119,12 @@ test("app download writes the ZIP and refuses to overwrite without --force", asy
   const dir = mkdtempSync(join(tmpdir(), "rare-test-download-"));
   const out = join(dir, "current.zip");
   try {
-    const { client, calls } = fakeClient();
+    const { client, requests } = studioClient();
     const result = await appCommand(ctx(client, ["app", "download", "app-1"], { out }));
-    assert.deepEqual(calls[0], { name: "download", input: { productId: "app-1" } });
+    assert.deepEqual(requests[0], { method: "GET", path: "/api/apps/app-1/source", body: undefined });
     assert.deepEqual(new Uint8Array(readFileSync(out)), zip);
     assert.deepEqual(result.data, { productId: "app-1", path: out, bytes: zip.byteLength, version: 4, rebuilt: false });
+    assert.equal(result.human(result.data), `Saved ${out} (v4).`);
     writeFileSync(out, "keep me");
     await assert.rejects(appCommand(ctx(client, ["app", "download", "app-1"], { out })), UsageError);
     assert.equal(readFileSync(out, "utf8"), "keep me");
@@ -137,11 +135,24 @@ test("app download writes the ZIP and refuses to overwrite without --force", asy
   }
 });
 
+test("app download warns that a rebuilt ZIP has no server-verifier.js", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rare-test-download-"));
+  const out = join(dir, "rebuilt.zip");
+  try {
+    const { client } = studioClient({ "x-studio-source": "rebuilt", "x-studio-deployment-version": "2" });
+    const result = await appCommand(ctx(client, ["app", "download", "app-1"], { out }));
+    assert.equal(result.data.rebuilt, true);
+    assert.match(result.human(result.data), /rebuilt from the deployed files and has no server-verifier\.js/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test("app download requires a product ID and a value for --out", async () => {
-  const { client, calls } = fakeClient();
+  const { client, requests } = studioClient();
   await assert.rejects(appCommand(ctx(client, ["app", "download"])), UsageError);
   await assert.rejects(appCommand(ctx(client, ["app", "download", "app-1"], { out: true })), UsageError);
-  assert.equal(calls.length, 0);
+  assert.equal(requests.length, 0);
 });
 
 test("collaborator removal re-sends its body after a session refresh", async () => {
@@ -154,14 +165,15 @@ test("collaborator removal re-sends its body after a session refresh", async () 
 });
 
 test("app collaborator routes list, add and remove", async () => {
-  const { client, calls } = fakeClient();
-  await appCommand(ctx(client, ["app", "collaborator", "list", "app-1"]));
+  const { client, requests } = studioClient();
+  const listed = await appCommand(ctx(client, ["app", "collaborator", "list", "app-1"]));
   await appCommand(ctx(client, ["app", "collaborator", "add", "app-1", "alice"]));
   await appCommand(ctx(client, ["app", "collaborator", "remove", "app-1", "alice"]));
-  assert.deepEqual(calls, [
-    { name: "list", input: { productId: "app-1" } },
-    { name: "add", input: { productId: "app-1", username: "alice" } },
-    { name: "remove", input: { productId: "app-1", username: "alice" } },
+  assert.equal(listed.human(listed.data), "@alice (Alice)");
+  assert.deepEqual(requests, [
+    { method: "GET", path: "/api/apps/app-1/collaborators", body: undefined },
+    { method: "POST", path: "/api/apps/app-1/collaborators", body: { username: "alice" } },
+    { method: "DELETE", path: "/api/apps/app-1/collaborators", body: { username: "alice" } },
   ]);
 });
 
@@ -170,7 +182,7 @@ for (const positionals of [
   ["app", "collaborator", "add", "app-1"],
   ["app", "collaborator", "invite", "app-1", "alice"],
 ]) test(`app ${positionals.slice(1).join(" ")} is a usage error`, async () => {
-  const { client, calls } = fakeClient();
+  const { client, requests } = studioClient();
   await assert.rejects(appCommand(ctx(client, positionals)), UsageError);
-  assert.equal(calls.length, 0);
+  assert.equal(requests.length, 0);
 });
