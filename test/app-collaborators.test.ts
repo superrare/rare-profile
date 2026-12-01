@@ -92,6 +92,9 @@ test("formatCollaborators lists usernames or says there are none", () => {
     { username: "alice", displayName: "Alice", addedAt: "x" },
     { username: null, displayName: null, addedAt: "y" },
   ] }), "@alice (Alice), (former user)");
+  assert.equal(formatCollaborators({ role: "owner", collaborators: [
+    { username: "alice", displayName: "Al\r\nice\n", addedAt: "x" },
+  ] }), "@alice (Al ice)");
 });
 
 function studioClient(sourceHeaders: Record<string, string> = { "x-studio-source": "original", "x-studio-deployment-version": "4" }) {

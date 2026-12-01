@@ -88,12 +88,14 @@ function withScoring(data: unknown, scoring: Awaited<ReturnType<typeof publishCu
   return { app: data, scoring };
 }
 
+const singleLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
 /** Pure: render an app's collaborator list for humans (no I/O). */
 export function formatCollaborators(result: AppCollaboratorsResult): string {
   if (!result.collaborators.length) return "No collaborators yet.";
   return result.collaborators
     .map((collaborator) => collaborator.username
-      ? `@${collaborator.username}${collaborator.displayName ? ` (${collaborator.displayName})` : ""}`
+      ? `@${singleLine(collaborator.username)}${collaborator.displayName ? ` (${singleLine(collaborator.displayName)})` : ""}`
       : "(former user)")
     .join(", ");
 }

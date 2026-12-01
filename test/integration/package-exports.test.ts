@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { access } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import * as pkg from "../../dist/index.js";
 
 const require = createRequire(import.meta.url);
@@ -57,4 +59,18 @@ test("dual-format build emits both declaration files", async () => {
   for (const f of ["index.js", "index.cjs", "index.d.ts", "index.d.cts"]) {
     await assert.doesNotReject(access(new URL(`../../dist/${f}`, import.meta.url)), `dist/${f} should exist`);
   }
+});
+
+test("consumers can type-check against the app collaborator and download model types", () => {
+  const consumer = fileURLToPath(new URL("./fixtures/app-model-types.ts", import.meta.url));
+  const program = ts.createProgram([consumer], {
+    strict: true,
+    noEmit: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    types: [],
+  });
+  const diagnostics = ts.getPreEmitDiagnostics(program).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+  assert.deepEqual(diagnostics, []);
 });
