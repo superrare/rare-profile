@@ -94,3 +94,6 @@ export const AppCollaboratorsResultSchema = z.object({
   collaborators: z.array(AppCollaboratorSchema),
 });
 export type AppCollaboratorsResult = z.infer<typeof AppCollaboratorsResultSchema>;
+
+/** Authenticated deployment capabilities, never an admin directory. */
+export const AppPublishingCapabilitiesSchema = z.object({ privatePublishing: z.boolean() });

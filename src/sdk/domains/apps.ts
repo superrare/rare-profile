@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { ProfileApiError } from "../errors.js";
 import type { Transport } from "../transport.js";
-import { AckSchema, AppCollaboratorsResultSchema } from "../types.js";
+import { AckSchema, AppCollaboratorsResultSchema, AppPublishingCapabilitiesSchema } from "../types.js";
 import { encodeBase64, setIfDefined } from "../media.js";
 
 export interface AddAppInput {
   storefrontId: string; title: string; price: string; entryPoint?: string; bytes: Uint8Array;
+  /** Admin-only. Sent in a dedicated header, never query parameters. */
+  privatePassword?: string;
 }
 
 export interface UpdateAppInput {
@@ -99,9 +101,20 @@ async function readActiveEvent(t: Transport, productId: string): Promise<{ event
 
 export function makeAppsDomain(t: Transport) {
   return {
+    /** Check the authenticated account and token scopes before offering private publishing. */
+    capabilities: () => t.get("/api/app-deploy", "app-publishing-capabilities", AppPublishingCapabilitiesSchema),
+
     /** Add an app to a storefront using Studio's streamed ZIP endpoint. */
-    add: (input: AddAppInput) =>
-      t.postArchive("/api/app-deploy", buildAddAppParams(input), input.bytes, AckSchema),
+    add: (input: AddAppInput) => {
+      if (input.privatePassword !== undefined) {
+        const length = new TextEncoder().encode(input.privatePassword).byteLength;
+        if (length < 12 || length > 72 || input.privatePassword.includes("\0") || new TextDecoder("utf-8", {ignoreBOM:true}).decode(new TextEncoder().encode(input.privatePassword)) !== input.privatePassword) {
+          throw new TypeError("Private passwords must contain 12–72 UTF-8 bytes and no NUL characters.");
+        }
+        if (input.price !== "0") throw new TypeError("Private apps must be free (price 0).");
+      }
+      return t.postArchive("/api/app-deploy", buildAddAppParams(input), input.bytes, AckSchema, input.privatePassword);
+    },
 
     /** Update an app's file, optionally changing the entry point. */
     update: (input: UpdateAppInput) =>

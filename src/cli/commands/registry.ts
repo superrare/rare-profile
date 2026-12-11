@@ -7,6 +7,7 @@ export interface CommandContext {
   args: ParsedArgs;            // args.positionals[0] = group, [1] = subcommand
   json: boolean;
   baseUrl: string;
+  readPassword?: () => Promise<string>;
 }
 export interface CommandResult { data: unknown; human: (data: unknown) => string }
 export type CommandHandler = (ctx: CommandContext) => Promise<CommandResult>;
