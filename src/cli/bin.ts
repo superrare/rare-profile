@@ -3,12 +3,13 @@ import { Command, CommanderError } from "commander";
 import { parseArgs } from "./args.js";
 import { readConfig, defaultConfigPath } from "./config.js";
 import { renderSuccess, renderError, classifyError } from "./output.js";
-import { createProfileClient } from "../sdk/index.js";
+import { createProfileClient, ProfileApiError, ProfileAuthError } from "../sdk/index.js";
 import { runLogin } from "./commands/login.js";
 import { runLogout } from "./commands/logout.js";
 import { dataCommands } from "./commands/index.js";
 import { runTokens } from "./commands/tokens.js";
 import { runSkill } from "./commands/skill.js";
+import { readPasswordStdin } from "./private-password.js";
 import { DEFAULT_BASE_URL, resolveBaseUrl } from "./base-url.js";
 
 function readVersion(): string {
@@ -196,10 +197,10 @@ function emitVersion(json: boolean): void {
   }
 }
 
-function emitHelpJson(): void {
+function emitHelpJson(privatePublishing = false): void {
   const commands = COMMAND_SPECS.map((s) => s.name).concat("help").sort();
   process.stdout.write(
-    renderSuccess("help", { commands, agentSkill: AGENT_SKILL_HINT }, { json: true, human: () => "" }) + "\n",
+    renderSuccess("help", { commands, agentSkill: AGENT_SKILL_HINT, ...(privatePublishing ? { privatePublishing: PRIVATE_PUBLISHING_HELP } : {}) }, { json: true, human: () => "" }) + "\n",
   );
 }
 
@@ -244,7 +245,7 @@ async function dispatch(command: string, json: boolean, argv: string[]): Promise
       throw Object.assign(new Error("Not authenticated. Run `rare-profile login`."), { name: "ProfileAuthError" });
     }
     const client = createProfileClient({ baseUrl, token: cfg.token });
-    const result = await handler({ client, args: { positionals, flags }, json, baseUrl });
+    const result = await handler({ client, args: { positionals, flags }, json, baseUrl, readPassword: () => readPasswordStdin(process.stdin) });
     process.stdout.write(renderSuccess(command, result.data, { json, human: result.human }) + "\n");
   } catch (err) {
     const { shape, exitCode } = classifyError(err);
@@ -292,6 +293,35 @@ function buildProgram(json: boolean, argv: string[]): Command {
   return program;
 }
 
+const PRIVATE_PUBLISHING_HELP = "Admin private deployment: app deploy --store <id> --title <title> --price 0 --zip <path> --private --password-stdin\n  Supply a 12–72 UTF-8 byte password through stdin. Recipients need the URL and password, not a Studio account.";
+
+async function showAppHelp(program: Command, argv: string[], json: boolean): Promise<void> {
+  const cfg = readConfig();
+  let privatePublishing = false;
+  if (cfg) {
+    const { flags } = parseArgs(argv);
+    const client = createProfileClient({
+      baseUrl: resolveBaseUrl({ explicitBaseUrl: flags["base-url"] as string | undefined, configuredBaseUrl: cfg.baseUrl }),
+      token: cfg.token,
+      fetchImpl: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(5000) }),
+    });
+    try {
+      privatePublishing = (await client.apps.capabilities()).privatePublishing;
+    } catch (error) {
+      if (!(error instanceof ProfileApiError || error instanceof ProfileAuthError
+          || (error instanceof Error && error.name === "TimeoutError")
+          || (error instanceof TypeError && error.message === "fetch failed"))) throw error;
+      // Help remains available offline/on older servers. Any failed capability
+      // check deliberately hides privileged options; deployment never uses this fallback.
+      privatePublishing = false;
+    }
+  }
+  if (json) return emitHelpJson(privatePublishing);
+  const app = program.commands.find((cmd) => cmd.name() === "app")!;
+  if (privatePublishing) app.addHelpText("after", "\n" + PRIVATE_PUBLISHING_HELP);
+  app.outputHelp();
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const json = argv.includes("--json") || process.env.RARE_PROFILE_JSON === "1";
@@ -301,6 +331,11 @@ async function main(): Promise<void> {
   // First positional (the command). `--json`/`--base-url <url>` may precede it.
   const positionals = parseArgs(argv).positionals;
   const command = positionals[0];
+  if ((command === "help" && positionals[1] === "app")
+      || (command === "app" && (argv.includes("--help") || argv.includes("-h")))) {
+    await showAppHelp(program, argv, json);
+    return;
+  }
   // Bare version flag — `rare-profile -V|--version` with no command. Gated on the
   // absence of a command so a trailing `--version` never swallows a real command
   // (e.g. `rare-profile whoami --version` must run whoami, not print the version).

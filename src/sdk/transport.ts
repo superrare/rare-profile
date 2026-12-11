@@ -25,6 +25,7 @@ export interface Transport {
     params: Record<string, string | undefined>,
     bytes: Uint8Array,
     schema: ZodType<T>,
+    privatePassword?: string,
   ): Promise<T>;
 }
 
@@ -143,6 +144,7 @@ export function createTransport(opts: TransportOptions): Transport {
     params: Record<string, string | undefined>,
     bytes: Uint8Array,
     schema: ZodType<T>,
+    privatePassword?: string,
   ): Promise<T> {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
@@ -152,10 +154,12 @@ export function createTransport(opts: TransportOptions): Transport {
     const sendArchive = (token: string | null) => {
       const headers: Record<string, string> = { "Content-Type": "application/zip" };
       if (token) headers.Authorization = `Bearer ${token}`;
+      if (privatePassword !== undefined) headers["X-Studio-Private-Password"] = encodeURIComponent(privatePassword);
       return fetchImpl(url, {
         method: "POST",
         headers,
         body: bytes,
+        ...(privatePassword !== undefined ? { redirect: "error" as const } : {}),
       });
     };
 

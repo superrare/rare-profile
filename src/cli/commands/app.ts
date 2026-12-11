@@ -125,10 +125,14 @@ async function collaboratorCommand(
   };
 }
 
-export const appCommand: CommandHandler = async ({ client, args }) => {
+export const appCommand: CommandHandler = async ({ client, args, readPassword }) => {
   const sub = args.positionals[1];
   const flags = args.flags;
 
+  const passwordFlags = ["private", "password-stdin", "password", "private-password"];
+  if (sub !== "deploy" && passwordFlags.some((key) => flags[key] !== undefined)) {
+    throw new UsageError("Private publishing options apply only to app deploy; updates preserve existing privacy.");
+  }
   switch (sub) {
     case "deploy": {
       const storefrontId = flags.store as string | undefined;
@@ -138,9 +142,25 @@ export const appCommand: CommandHandler = async ({ client, args }) => {
       if (!storefrontId || !title || !price || !zipPath) {
         throw new UsageError("app deploy requires --store, --title, --price, and --zip <path>");
       }
+      if (flags.password !== undefined || flags["private-password"] !== undefined) {
+        throw new UsageError("Passwords must be supplied through stdin, never command arguments.");
+      }
+      const wantsPrivate = flags.private !== undefined || flags["password-stdin"] !== undefined;
+      let privatePassword: string | undefined;
+      if (wantsPrivate) {
+        if (flags.private !== true || flags["password-stdin"] !== true) {
+          throw new UsageError("Private publishing requires both --private and --password-stdin (without values).");
+        }
+        const capabilities = await client.apps.capabilities();
+        if (!capabilities.privatePublishing) throw new UsageError("This account is not permitted to publish private apps.");
+        if (price !== "0") throw new UsageError("Private apps must be free (--price 0).");
+        if (!readPassword) throw new UsageError("Password stdin reader is unavailable.");
+        privatePassword = await readPassword();
+      }
       const bytes = readFileBytes(zipPath);
       const scoring = scoringOptions(flags, bytes);
       const uploaded = await client.apps.add({
+        ...(privatePassword !== undefined ? { privatePassword } : {}),
         storefrontId,
         title,
         price,

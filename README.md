@@ -249,6 +249,16 @@ and may be set to `any`. If scoring registration fails after upload, the CLI rep
 the app ID and retry command; use `app scoring` with the same ZIP, without deploying
 again. Apps without both root scoring files keep the existing deploy/update behavior.
 
+After signing in, `rare-profile help app` reports deployment options available to
+your account and token scopes. Restricted publishing options are hidden when
+permission cannot be verified. Updates preserve the app's existing visibility.
+
+SDK callers can inspect `client.apps.capabilities()` before offering restricted
+publishing controls. An authorized `apps.add()` call can supply `privatePassword`
+for a free app; Studio independently enforces the admin email whitelist. Passwords
+are sent in a dedicated header, never query parameters, and private uploads refuse
+HTTP redirects. No password is stored in CLI configuration.
+
 `app deploy` streams the ZIP directly to Studio rather than base64-encoding it
 inside a commerce request, keeping larger builds within the deployment service's
 memory limits.

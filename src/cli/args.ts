@@ -3,7 +3,7 @@ export interface ParsedArgs {
   flags: Record<string, string | boolean>;
 }
 
-const BOOLEAN_FLAGS = new Set(["json", "help", "version", "unread-only", "mine"]);
+const BOOLEAN_FLAGS = new Set(["json", "help", "version", "unread-only", "mine", "private", "password-stdin"]);
 
 export function parseArgs(argv: string[]): ParsedArgs {
   const positionals: string[] = [];
